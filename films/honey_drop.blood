@@ -1,0 +1,214 @@
+/// Honey Drop. One drop swells on a rounded tip, stretches, snaps and lands in a small bowl.
+/// Slow motion, no sound. The liquid is solved in metres; the picture is drawn in centimetres.
+namespace bloodshot.honey_drop
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn p(radius: f32, height: f32) -> bloodshot.Profile3D { bloodshot.profile3d(radius, height) }
+
+priv const FRAMES: u64 = 180
+priv const BOWL_R: f32 = 0.022
+priv const POOL: f32 = 0.007
+priv const TIP_R: f32 = 0.003
+priv const TIP_Y: f32 = 0.042
+
+@derive(Copy)
+priv struct Settings {
+    viscosity: f32
+    cell: f32
+    rate: f32
+    first: u64
+    last: u64
+    stride: u64
+    exposure: f32
+    spp: u32
+    fall: f32
+}
+
+priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
+    let visc = params.float(bloodshot.FloatParam {
+        name: "viscosity", domain: .Sim, initial: 0.12, min: 0.005, max: 6.0, help: "Thickness of the honey in Pa s"
+    })?
+    let cell = params.float(bloodshot.FloatParam {
+        name: "cell_mm", domain: .Sim, initial: 0.8, min: 0.3, max: 2.0, help: "Solver cell in millimetres"
+    })?
+    let rate = params.float(bloodshot.FloatParam {
+        name: "rate", domain: .Sim, initial: 600.0, min: 60.0, max: 3000.0, help: "Solved frames per real second"
+    })?
+    let first = params.float(bloodshot.FloatParam {
+        name: "first", domain: .Geo, initial: 0.0, min: 0.0, max: 179.0, help: "First frame that gets a surface"
+    })?
+    let last = params.float(bloodshot.FloatParam {
+        name: "last", domain: .Geo, initial: 179.0, min: 0.0, max: 179.0, help: "Last frame that gets a surface"
+    })?
+    let stride = params.float(bloodshot.FloatParam {
+        name: "stride", domain: .Geo, initial: 1.0, min: 1.0, max: 60.0, help: "Surface every Nth frame"
+    })?
+    let exposure = params.float(bloodshot.FloatParam {
+        name: "exposure", domain: .Look, initial: 1.0, min: 0.1, max: 8.0, help: "Brightness"
+    })?
+    let spp = params.float(bloodshot.FloatParam {
+        name: "spp", domain: .Look, initial: 48.0, min: 1.0, max: 512.0, help: "Light samples per pixel"
+    })?
+    let fall = params.float(bloodshot.FloatParam {
+        name: "fall_at", domain: .Camera, initial: 0.8, min: 0.0, max: 2.5, help: "Second when the camera starts to fall"
+    })?
+    Settings {
+        viscosity: visc.to_f32(), cell: cell.to_f32() * 0.001, rate: rate.to_f32()
+        first: first.to_u64(), last: last.to_u64(), stride: stride.to_u64()
+        exposure: exposure.to_f32(), spp: spp.to_u32(), fall: fall.to_f32()
+    }
+}
+
+pub struct Table {
+    priv settings: Settings
+    priv honey: Vec<bloodshot.MeshId>
+    priv bowl: bloodshot.MeshId
+    priv tip: bloodshot.MeshId
+    priv sweep: bloodshot.MeshId
+    priv card: bloodshot.MeshId
+}
+
+priv fn bowl() -> bloodshot.Mesh3D {
+    bloodshot.Mesh3D.lathe([
+        p(0.0, -0.36), p(1.38, -0.36), p(1.5, -0.42), p(1.62, -0.42), p(1.7, -0.34)
+        p(2.02, -0.2), p(2.27, 0.05), p(2.4, 0.4), p(2.46, 0.8), p(2.48, 1.06)
+        p(2.46, 1.12), p(2.41, 1.16), p(2.33, 1.17), p(2.26, 1.14), p(2.21, 1.07)
+        p(2.18, 0.8), p(2.17, 0.3), p(2.13, 0.12), p(2.03, 0.05), p(1.8, 0.03), p(0.0, 0.03)
+    ], 160)
+}
+
+priv fn tip() -> bloodshot.Mesh3D {
+    let r = TIP_R * 100.0 + 0.012
+    let y = TIP_Y * 100.0
+    let path: Vec<bloodshot.Profile3D> = []
+    for i in 0..13 {
+        let a = i.to_f32() / 12.0 * std.f32.PI * 0.5
+        path.push(p(r * std.f32.sin(a), y - r * std.f32.cos(a)))
+    }
+    path.push(p(r * 0.94, y + 0.2))
+    path.push(p(r * 0.8, y + 0.7))
+    path.push(p(r * 0.8, y + 7.0))
+    path.push(p(0.0, y + 7.0))
+    bloodshot.Mesh3D.lathe(path.view_of(), 96)
+}
+
+priv fn liquid(s: Settings) -> bloodshot.LiquidWorld {
+    let side = (0.052 / s.cell).to_u32()
+    let tall = (0.053 / s.cell).to_u32()
+    let half = side.to_f32() * s.cell * 0.5
+    let base = bloodshot.LiquidConfig {
+        origin: v(-half, -0.003, -half)
+        nx: side, ny: tall, nz: side, dx: s.cell
+        implicit_tension: true
+        adhesion: 4.0
+        max_particles: 900_000
+        pressure_tol: 0.0005
+        viscosity_tol: 0.0001
+        max_substeps: 8
+    }
+    let cfg = base.with_preset(bloodshot.LiquidPreset.honey())
+    cfg.viscosity = s.viscosity
+    let world = bloodshot.LiquidWorld.new(cfg)
+    let _ = world.push_collider(bloodshot.LiquidCollider {
+        id: 1, pos: v(0.0, -0.002, 0.0)
+        shape: .HollowCylinder { inner_radius: BOWL_R, wall: 0.002, height: 0.014, floor_thickness: 0.002 }
+    })
+    let _ = world.push_collider(bloodshot.LiquidCollider {
+        id: 2, pos: v(0.0, TIP_Y, 0.0), shape: .Sphere { radius: TIP_R }
+    })
+    world.push_cylinder(v(0.0, 0.0, 0.0), BOWL_R, POOL, v(0.0, 0.0, 0.0))
+    world.push_sphere(v(0.0, TIP_Y - 0.0032, 0.0), 0.0048, v(0.0, 0.0, 0.0))
+    world
+}
+
+priv fn camera(t: f32, fall: f32) -> bloodshot.Camera3D {
+    let u = bloodshot.ease_at(bloodshot.Ease.Bezier { x1: 0.55, y1: 0.0, x2: 0.25, y2: 1.0 }, ui.clamp01((t - fall) / 0.9))
+    let drift = t / 3.0
+    let angle = -0.42 + 0.5 * drift
+    let reach = 13.0 - 1.6 * u
+    let aim = v(0.0, 3.35 - 2.2 * u, 0.0)
+    let eye = v(reach * std.f32.sin(angle), 3.9 + 0.2 * u, reach * std.f32.cos(angle))
+    bloodshot.Camera3D.photograph(eye, aim, eye.sub(aim).length() - 0.3, 2.4, 6.4, 9.0)
+}
+
+impl bloodshot.Painter for Table {
+    fn draw(r: Table, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("honey", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let s = r.settings
+            let t = bloodshot.secs(sample.t_ns)
+            let frame = (t * 60.0 + 0.5).to_u64()
+            let from = if frame > s.first { frame - s.first } else { 0 }
+            let slot = std.num.min<u64>(from / s.stride, r.honey.len() - 1)
+            stage.scene3d.begin(camera(t, s.fall), bloodshot.Trace3D {
+                spp: s.spp, bounces: 12u32, sample_key: .Some(frame + 7)
+                denoise_passes: 2u32, coverage_filter: 0.62
+                environment: bloodshot.v3(0.05, 0.04, 0.036), exposure: s.exposure
+            })
+            let honey = bloodshot.Material3D {
+                sigma_a: bloodshot.v3(0.07, 0.36, 1.7), sigma_s: bloodshot.v3(0.0, 0.0, 0.0)
+                roughness: 0.0, transparent_shadows: true
+                ..bloodshot.LiquidPreset.honey().material()
+            }
+            stage.scene3d.instance(r.honey[slot], bloodshot.Transform3D {}.scaled(100.0, 100.0, 100.0), honey)
+            stage.scene3d.instance(r.bowl, bloodshot.Transform3D {}, bloodshot.Material3D {
+                albedo: bloodshot.v3(0.78, 0.72, 0.62), roughness: 0.42, clearcoat: 0.5, coat_roughness: 0.12
+            })
+            stage.scene3d.instance(r.tip, bloodshot.Transform3D {}, bloodshot.Material3D {
+                albedo: bloodshot.v3(0.82, 0.8, 0.78), metallic: 1.0, roughness: 0.16
+            })
+            stage.scene3d.instance(r.sweep, bloodshot.Transform3D.at(bloodshot.v3(0.0, -0.42, 0.0)), bloodshot.Material3D {
+                albedo: bloodshot.v3(0.33, 0.085, 0.035), roughness: 0.7
+            })
+            let up = bloodshot.v3(0.0, 1.0, 0.0)
+            let target = bloodshot.v3(0.0, 2.0, 0.0)
+            stage.scene3d.area_light(r.card, bloodshot.v3(-7.0, 7.5, -7.5), target, up, 6.0, 8.0, bloodshot.v3(1500.0, 1290.0, 1000.0))
+            stage.scene3d.area_light(r.card, bloodshot.v3(8.5, 9.0, 5.0), target, up, 4.0, 7.0, bloodshot.v3(620.0, 590.0, 540.0))
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.04, bloom_threshold: 1.4, bloom_intensity: 0.05, bloom_radius_px: 18.0, vignette: 0.12
+            })
+        }
+    }
+}
+
+priv fn film(s: Settings) -> bloodshot.Scene<Table> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let honey: Vec<bloodshot.MeshId> = []
+    let world = liquid(s)
+    for f in 0..FRAMES {
+        if f > s.last { break }
+        let _ = world.step(1.0 / s.rate)
+        if f < s.first || (f - s.first) % s.stride != 0 { continue }
+        let parts = world.to_surface_particles(0.0)
+        let surf = bloodshot.surface_liquid(parts.view_of(), bloodshot.LiquidSurfaceOptions {
+            voxel_size: s.cell * 0.55, smooth_radius: s.cell * 2.0, isolated_neighbors: 2u32, smooth_iters: 4u32
+        })?
+        honey.push(g.add(move surf.mesh))
+    }
+    let table = Table {
+        settings: s, honey: move honey
+        bowl: g.add(bowl()), tip: g.add(tip())
+        sweep: g.add(bloodshot.Mesh3D.cyclorama(80.0, 40.0, -22.0, 9.0, 50.0))
+        card: g.add(bloodshot.Mesh3D.panel())
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Swell")
+    seq.seek(bloodshot.ms(3000))
+    bloodshot.Scene<Table> {
+        title: "Honey Drop", duration_ns: bloodshot.ms(3000), rig: move table, geometry: move g
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+priv fn bind_controls(mut p: bloodshot.FilmParams) -> Result<Settings, bloodshot.Error> {
+    try { .Ok(controls(mut p)?) } catch { e => .Err(e) }
+}
+
+priv fn build_film(s: Settings) -> Result<bloodshot.Scene<Table>, bloodshot.Error> {
+    try { .Ok(film(s)?) } catch { e => .Err(e) }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        bloodshot.run_parametric_cli(std.os.args(), bind_controls, build_film)
+    }
+}
