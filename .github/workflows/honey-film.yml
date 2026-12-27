@@ -8,6 +8,18 @@ on:
       rate:
         required: true
         type: number
+      env:
+        type: number
+        default: 0.05
+      deep:
+        type: number
+        default: 1
+      haze:
+        type: number
+        default: 0
+      smooth:
+        type: number
+        default: 2.6
 
 permissions:
   contents: read
@@ -25,6 +37,10 @@ jobs:
       PART: ${{ matrix.part }}
       VISC: ${{ inputs.viscosity }}
       RATE: ${{ inputs.rate }}
+      ENV_LIGHT: ${{ inputs.env }}
+      DEEP: ${{ inputs.deep }}
+      HAZE: ${{ inputs.haze }}
+      SMOOTH: ${{ inputs.smooth }}
     defaults:
       run:
         shell: bash
@@ -93,7 +109,9 @@ jobs:
           a=$((PART * 9)); b=$((a + 8))
           at=$(seq -s, -f 'f%g' $a $b)
           time timeout 180m ./target/$FILM --size 720x1280 --scale 1 --stills out/frames --at $at --json \
-            --set viscosity=$VISC --set rate=$RATE --set first=$a --set last=$b --set spp=64 2>&1 | tail -5
+            --set viscosity=$VISC --set rate=$RATE \
+            --set env=$ENV_LIGHT --set deep=$DEEP --set haze=$HAZE --set smooth=$SMOOTH \
+            --set first=$a --set last=$b --set spp=64 2>&1 | tail -5
 
       - uses: actions/upload-artifact@v4
         if: always()
