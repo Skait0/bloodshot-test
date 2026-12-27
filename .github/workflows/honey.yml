@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        viscosity: ['0.04', '0.08']
+        viscosity: ['0.3', '0.8']
     env:
       FILM: honey_drop
       VISC: ${{ matrix.viscosity }}
