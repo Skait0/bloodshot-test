@@ -26,13 +26,13 @@ priv struct Settings {
 
 priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
     let visc = params.float(bloodshot.FloatParam {
-        name: "viscosity", domain: .Sim, initial: 0.12, min: 0.005, max: 6.0, help: "Thickness of the honey in Pa s"
+        name: "viscosity", domain: .Sim, initial: 0.07, min: 0.005, max: 6.0, help: "Thickness of the honey in Pa s"
     })?
     let cell = params.float(bloodshot.FloatParam {
-        name: "cell_mm", domain: .Sim, initial: 0.8, min: 0.3, max: 2.0, help: "Solver cell in millimetres"
+        name: "cell_mm", domain: .Sim, initial: 0.55, min: 0.3, max: 2.0, help: "Solver cell in millimetres"
     })?
     let rate = params.float(bloodshot.FloatParam {
-        name: "rate", domain: .Sim, initial: 600.0, min: 60.0, max: 3000.0, help: "Solved frames per real second"
+        name: "rate", domain: .Sim, initial: 900.0, min: 60.0, max: 3000.0, help: "Solved frames per real second"
     })?
     let first = params.float(bloodshot.FloatParam {
         name: "first", domain: .Geo, initial: 0.0, min: 0.0, max: 179.0, help: "First frame that gets a surface"
@@ -122,12 +122,12 @@ priv fn liquid(s: Settings) -> bloodshot.LiquidWorld {
 }
 
 priv fn camera(t: f32, fall: f32) -> bloodshot.Camera3D {
-    let u = bloodshot.ease_at(bloodshot.Ease.Bezier { x1: 0.55, y1: 0.0, x2: 0.25, y2: 1.0 }, ui.clamp01((t - fall) / 0.9))
+    let u = bloodshot.ease_at(bloodshot.Ease.Bezier { x1: 0.55, y1: 0.0, x2: 0.25, y2: 1.0 }, ui.clamp01((t - fall) / 0.8))
     let drift = t / 3.0
     let angle = -0.42 + 0.5 * drift
     let reach = 13.0 - 1.6 * u
-    let aim = v(0.0, 3.35 - 2.2 * u, 0.0)
-    let eye = v(reach * std.f32.sin(angle), 3.9 + 0.2 * u, reach * std.f32.cos(angle))
+    let aim = v(0.0, 3.35 - 2.35 * u, 0.0)
+    let eye = v(reach * std.f32.sin(angle), 4.6 + 3.2 * u, reach * std.f32.cos(angle))
     bloodshot.Camera3D.photograph(eye, aim, eye.sub(aim).length() - 0.3, 2.4, 6.4, 9.0)
 }
 
@@ -141,23 +141,23 @@ impl bloodshot.Painter for Table {
             let slot = std.num.min<u64>(from / s.stride, r.honey.len() - 1)
             stage.scene3d.begin(camera(t, s.fall), bloodshot.Trace3D {
                 spp: s.spp, bounces: 12u32, sample_key: .Some(frame + 7)
-                denoise_passes: 2u32, coverage_filter: 0.62
+                denoise_passes: 3u32, coverage_filter: 0.62, firefly_limit: 5.0
                 environment: bloodshot.v3(0.05, 0.04, 0.036), exposure: s.exposure
             })
             let honey = bloodshot.Material3D {
-                sigma_a: bloodshot.v3(0.07, 0.36, 1.7), sigma_s: bloodshot.v3(0.0, 0.0, 0.0)
+                sigma_a: bloodshot.v3(0.10, 0.62, 3.0), sigma_s: bloodshot.v3(0.0, 0.0, 0.0)
                 roughness: 0.0, transparent_shadows: true
                 ..bloodshot.LiquidPreset.honey().material()
             }
             stage.scene3d.instance(r.honey[slot], bloodshot.Transform3D {}.scaled(100.0, 100.0, 100.0), honey)
             stage.scene3d.instance(r.bowl, bloodshot.Transform3D {}, bloodshot.Material3D {
-                albedo: bloodshot.v3(0.78, 0.72, 0.62), roughness: 0.42, clearcoat: 0.5, coat_roughness: 0.12
+                albedo: bloodshot.v3(0.78, 0.72, 0.62), roughness: 0.5
             })
             stage.scene3d.instance(r.tip, bloodshot.Transform3D {}, bloodshot.Material3D {
                 albedo: bloodshot.v3(0.82, 0.8, 0.78), metallic: 1.0, roughness: 0.16
             })
             stage.scene3d.instance(r.sweep, bloodshot.Transform3D.at(bloodshot.v3(0.0, -0.42, 0.0)), bloodshot.Material3D {
-                albedo: bloodshot.v3(0.33, 0.085, 0.035), roughness: 0.7
+                albedo: bloodshot.v3(0.62, 0.19, 0.07), roughness: 0.7
             })
             let up = bloodshot.v3(0.0, 1.0, 0.0)
             let target = bloodshot.v3(0.0, 2.0, 0.0)

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        viscosity: ['0.05', '0.12', '0.3']
+        viscosity: ['0.04', '0.08']
     env:
       FILM: honey_drop
       VISC: ${{ matrix.viscosity }}
@@ -82,8 +82,8 @@ jobs:
       - name: Stills
         run: |
           time timeout 45m ./target/$FILM --size 540x960 --scale 1 --stills out/stills \
-            --at f0,f20,f40,f60,f80,f100,f120,f140,f160 --json \
-            --set viscosity=$VISC --set stride=20 --set spp=32 2>&1 | tail -30
+            --at f0,f30,f45,f60,f75,f90,f105,f120,f150 --json \
+            --set viscosity=$VISC --set stride=15 --set spp=96 2>&1 | tail -30
 
       - uses: actions/upload-artifact@v4
         if: always()
