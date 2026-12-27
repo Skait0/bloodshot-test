@@ -26,7 +26,7 @@ priv struct Settings {
 
 priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
     let visc = params.float(bloodshot.FloatParam {
-        name: "viscosity", domain: .Sim, initial: 0.07, min: 0.005, max: 6.0, help: "Thickness of the honey in Pa s"
+        name: "viscosity", domain: .Sim, initial: 0.08, min: 0.005, max: 6.0, help: "Thickness of the honey in Pa s"
     })?
     let cell = params.float(bloodshot.FloatParam {
         name: "cell_mm", domain: .Sim, initial: 0.55, min: 0.3, max: 2.0, help: "Solver cell in millimetres"
@@ -180,7 +180,7 @@ priv fn film(s: Settings) -> bloodshot.Scene<Table> fails { bloodshot.Error } {
         if f < s.first || (f - s.first) % s.stride != 0 { continue }
         let parts = world.to_surface_particles(0.0)
         let surf = bloodshot.surface_liquid(parts.view_of(), bloodshot.LiquidSurfaceOptions {
-            voxel_size: s.cell * 0.55, smooth_radius: s.cell * 2.0, isolated_neighbors: 2u32, smooth_iters: 4u32
+            voxel_size: s.cell * 0.55, smooth_radius: s.cell * 2.6, isolated_neighbors: 2u32, smooth_iters: 12u32
         })?
         honey.push(g.add(move surf.mesh))
     }
