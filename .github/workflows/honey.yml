@@ -8,17 +8,19 @@ permissions:
 jobs:
   render:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { viscosity: '2', rate: '500' }
-          - { viscosity: '4', rate: '350' }
+          - { name: 'light', look: '--set env=0.35' }
+          - { name: 'deep', look: '--set env=0.35 --set deep=1.6 --set smooth=3.6' }
+          - { name: 'haze', look: '--set env=0.35 --set deep=1.3 --set haze=0.4 --set smooth=3.6' }
     env:
       FILM: honey_drop
-      VISC: ${{ matrix.viscosity }}
-      RATE: ${{ matrix.rate }}
+      VISC: '6'
+      RATE: '300'
+      LOOK: ${{ matrix.look }}
     defaults:
       run:
         shell: bash
@@ -84,12 +86,12 @@ jobs:
 
       - name: Stills
         run: |
-          time timeout 100m ./target/$FILM --size 540x960 --scale 1 --stills out/stills \
-            --at f0,f30,f45,f60,f75,f90,f105,f120,f150,f165 --json \
-            --set viscosity=$VISC --set rate=$RATE --set stride=15 --set spp=96 2>&1 | tail -30
+          time timeout 130m ./target/$FILM --size 540x960 --scale 1 --stills out/stills \
+            --at f45,f60,f75,f90,f105,f120,f150,f165 --json \
+            --set viscosity=$VISC --set rate=$RATE --set stride=15 --set spp=96 $LOOK 2>&1 | tail -30
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: stills-${{ matrix.viscosity }}
+          name: stills-${{ matrix.name }}
           path: out

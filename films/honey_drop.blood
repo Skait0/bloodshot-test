@@ -22,6 +22,10 @@ priv struct Settings {
     exposure: f32
     spp: u32
     fall: f32
+    env: f32
+    deep: f32
+    haze: f32
+    smooth: f32
 }
 
 priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
@@ -52,10 +56,23 @@ priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot
     let fall = params.float(bloodshot.FloatParam {
         name: "fall_at", domain: .Camera, initial: 0.8, min: 0.0, max: 2.5, help: "Second when the camera starts to fall"
     })?
+    let env = params.float(bloodshot.FloatParam {
+        name: "env", domain: .Look, initial: 0.05, min: 0.0, max: 2.0, help: "Soft light from all round; keeps small waves from going black"
+    })?
+    let deep = params.float(bloodshot.FloatParam {
+        name: "deep", domain: .Look, initial: 1.0, min: 0.1, max: 5.0, help: "How dark the amber gets with depth"
+    })?
+    let haze = params.float(bloodshot.FloatParam {
+        name: "haze", domain: .Look, initial: 0.0, min: 0.0, max: 5.0, help: "Cloudiness inside the honey"
+    })?
+    let smooth = params.float(bloodshot.FloatParam {
+        name: "smooth", domain: .Geo, initial: 2.6, min: 1.0, max: 6.0, help: "Surface smoothing in solver cells"
+    })?
     Settings {
         viscosity: visc.to_f32(), cell: cell.to_f32() * 0.001, rate: rate.to_f32()
         first: first.to_u64(), last: last.to_u64(), stride: stride.to_u64()
         exposure: exposure.to_f32(), spp: spp.to_u32(), fall: fall.to_f32()
+        env: env.to_f32(), deep: deep.to_f32(), haze: haze.to_f32(), smooth: smooth.to_f32()
     }
 }
 
@@ -142,10 +159,11 @@ impl bloodshot.Painter for Table {
             stage.scene3d.begin(camera(t, s.fall), bloodshot.Trace3D {
                 spp: s.spp, bounces: 12u32, sample_key: .Some(frame + 7)
                 denoise_passes: 3u32, coverage_filter: 0.62, firefly_limit: 5.0
-                environment: bloodshot.v3(0.05, 0.04, 0.036), exposure: s.exposure
+                environment: bloodshot.v3(s.env, s.env * 0.8, s.env * 0.72), exposure: s.exposure
             })
             let honey = bloodshot.Material3D {
-                sigma_a: bloodshot.v3(0.20, 1.15, 5.5), sigma_s: bloodshot.v3(0.0, 0.0, 0.0)
+                sigma_a: bloodshot.v3(0.20 * s.deep, 1.15 * s.deep, 5.5 * s.deep)
+                sigma_s: bloodshot.v3(s.haze, s.haze * 0.8, s.haze * 0.5)
                 roughness: 0.0, transparent_shadows: true
                 ..bloodshot.LiquidPreset.honey().material()
             }
@@ -180,7 +198,7 @@ priv fn film(s: Settings) -> bloodshot.Scene<Table> fails { bloodshot.Error } {
         if f < s.first || (f - s.first) % s.stride != 0 { continue }
         let parts = world.to_surface_particles(0.0)
         let surf = bloodshot.surface_liquid(parts.view_of(), bloodshot.LiquidSurfaceOptions {
-            voxel_size: s.cell * 0.55, smooth_radius: s.cell * 2.6, isolated_neighbors: 2u32, smooth_iters: 12u32
+            voxel_size: s.cell * 0.55, smooth_radius: s.cell * s.smooth, isolated_neighbors: 2u32, smooth_iters: 12u32
         })?
         honey.push(g.add(move surf.mesh))
     }
